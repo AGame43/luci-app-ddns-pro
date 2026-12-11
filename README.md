@@ -2,11 +2,11 @@
 
 > 面向 OpenWrt / QWRT 的现代化、深度优化版动态 DNS（DDNS）LuCI 管理面板。  
 > A modern, optimized LuCI JS + ucode dashboard for OpenWrt / QWRT `ddns-scripts`.
-“吐槽下原版:获取服务商的脚本路径经常错误，重新做了个美化自己用的”
+
 `luci-app-ddns-pro` 基于标准 OpenWrt `ddns-scripts` 与 `/etc/config/ddns` 重新设计前端与交互体验，针对国内家庭宽带与旁路由/分流（如 OpenClash Fake-IP）场景做了多项实用优化，**零侵入、可直接与原生 `luci-app-ddns` 共存**。
 
 ---
-
+“吐槽下原版:获取服务商的脚本路径经常错误，重新做了个优化过美化自己用的”
 ## 核心特性与优化
 
 - **现代化卡片看板 & 深浅主题自适应**  
