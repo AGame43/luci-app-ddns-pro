@@ -22,10 +22,10 @@
   内置 **「测试获取本机 IP」** 按钮，配置时即可实时验证所选来源能否正确拿到公网 IP。
 - **独立的「自动更新时间」快捷入口**  
   直观修改 **自动检测间隔**（`check_interval`）、**强制更新周期**（`force_interval`，支持设为 `0` 仅 IP 变动时更新）与 **出错重试间隔**（`retry_interval`），无需在多层级原生表单里翻找。
-- **阿里云等服务商友好适配**  
-  填写阿里云 DNS（`aliyun.com`）时直接输入完整子域名（如 `home.example.com`），保存时自动格式化为 `ddns-scripts-aliyun` 所需的 `home@example.com` 格式。
-- **日志自动脱敏**  
-  面板内置实时日志查看器，自动对 `AccessKeyId`、`Signature`、`SignatureNonce`、`password`、`token`、`secret` 等敏感字段打码，截图排错更安全。
+- **完整自动识别全部已安装服务商 + 自定义模式**  
+  自动读取路由器 `/usr/share/ddns/default/*.json` 与 `/usr/share/ddns/custom/*.json`（旧版 OpenWrt 自动兼容 `/etc/ddns/services*`），标注每个服务商的 `v4/v6` 支持能力；新安装任意 `ddns-scripts-*` 服务商插件（如 Cloudflare、DNSPod、阿里云等）即自动出现，同时支持 **自定义更新 URL / 脚本**。
+- **双模式日志查看（脱敏日志 / 完整日志）**  
+  规则卡片同时提供 **「脱敏日志」** 与 **「完整日志」** 两个独立入口，弹窗内支持一键切换与复制：脱敏模式自动对 `AccessKeyId`、`Signature`、`SignatureNonce`、`password`、`token`、`secret` 打码便于安全截图；完整模式展示原始日志并附带防泄露提醒，方便深度排错。
 - **极简轻量，无架构限制**  
   纯 LuCI JS View + `rpcd-mod-ucode` 后端，安装包仅约 **16 KB**，`Architecture: all`（通用于 x86_64 / aarch64 / arm / mips）。
 
@@ -45,7 +45,7 @@
 2. 上传到路由器 `/tmp` 目录并安装：
 
 ```sh
-opkg install /tmp/luci-app-ddns-pro_1.1.1-r1_all.ipk
+opkg install /tmp/luci-app-ddns-pro_1.2.0-r1_all.ipk
 ```
 
 3. **重新登录 LuCI**（或在浏览器按 `Ctrl + F5` 强刷缓存），进入 **服务 → 动态 DNS Pro** 即可使用。

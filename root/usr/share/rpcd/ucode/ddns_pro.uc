@@ -271,7 +271,9 @@ const methods = {
 				config: {
 					name: sec,
 					enabled: s.enabled == '1',
-					service_name: s.service_name || 'aliyun.com',
+					service_name: s.service_name || ((s.update_url || s.update_script) ? '' : 'aliyun.com'),
+					update_url: s.update_url || '',
+					update_script: s.update_script || '',
 					use_ipv6: s.use_ipv6 == '1',
 					lookup_host: s.lookup_host || '',
 					domain: s.domain || '',
@@ -302,6 +304,8 @@ const methods = {
 			section: 'string',
 			is_new: false,
 			service_name: 'string',
+			update_url: 'string',
+			update_script: 'string',
 			use_ipv6: false,
 			lookup_host: 'string',
 			domain: 'string',
@@ -354,7 +358,32 @@ const methods = {
 			}
 
 			const evt_iface = (a.interface && match(a.interface, VALID_IFACE)) ? a.interface : 'wan';
-			u.set('ddns', sec, 'service_name', a.service_name || 'aliyun.com');
+			const svc_name = trim(a.service_name || '');
+			if (svc_name) {
+				u.set('ddns', sec, 'service_name', svc_name);
+				u.delete('ddns', sec, 'update_url');
+				u.delete('ddns', sec, 'update_script');
+			} else {
+				const u_url = trim(a.update_url || '');
+				const u_scr = trim(a.update_script || '');
+				if (!u_url && !u_scr) {
+					u.unload('ddns');
+					return { ok: false, error: '自定义服务商必须填写更新 URL 或更新脚本路径' };
+				}
+				if (u_url && match(u_url, /^https?:\/\/[^'" \t\r\n;`|&$<>]+$/) == null) {
+					u.unload('ddns');
+					return { ok: false, error: '自定义更新 URL 格式不合法' };
+				}
+				if (u_scr && match(u_scr, /^\/[A-Za-z0-9_.\/-]+$/) == null) {
+					u.unload('ddns');
+					return { ok: false, error: '自定义更新脚本必须为合法绝对路径' };
+				}
+				u.delete('ddns', sec, 'service_name');
+				if (u_url) u.set('ddns', sec, 'update_url', u_url);
+				else u.delete('ddns', sec, 'update_url');
+				if (u_scr) u.set('ddns', sec, 'update_script', u_scr);
+				else u.delete('ddns', sec, 'update_script');
+			}
 			u.set('ddns', sec, 'use_ipv6', a.use_ipv6 ? '1' : '0');
 			u.set('ddns', sec, 'lookup_host', a.lookup_host);
 			u.set('ddns', sec, 'domain', a.domain || a.lookup_host);
@@ -522,11 +551,12 @@ const methods = {
 	},
 
 	get_log: {
-		args: { section: 'string', lines: 120 },
+		args: { section: 'string', lines: 120, mask: true },
 		call: function(req) {
 			const sec = req.args.section;
 			if (!valid_section(sec)) return { ok: false, error: 'Invalid section' };
 			const max_lines = int(req.args.lines || 120);
+			const do_mask = (req.args.mask !== false);
 			const u = cursor();
 			u.load('ddns');
 			const paths = get_paths(u);
@@ -537,13 +567,14 @@ const methods = {
 			for (let line in split(raw, '\n')) {
 				const t = trim(line);
 				if (length(t) == 0) continue;
-				push(cleaned, mask_log_line(line));
+				push(cleaned, do_mask ? mask_log_line(line) : line);
 			}
 			const total = length(cleaned);
 			const start = total > max_lines ? (total - max_lines) : 0;
 			return {
 				ok: true,
 				section: sec,
+				masked: do_mask,
 				lines: slice(cleaned, start),
 			};
 		}
@@ -659,21 +690,43 @@ const methods = {
 
 	list_providers: {
 		call: function() {
-			const seen = {};
-			const list = [];
+			const map = {};
 			for (let dir in ['/usr/share/ddns/default', '/usr/share/ddns/custom']) {
 				for (let path in (glob(`${dir}/*.json`) || [])) {
 					const base = split(path, '/');
 					const fn = base[length(base) - 1];
 					const name = replace(fn, /\.json$/, '');
-					if (!seen[name]) {
-						seen[name] = true;
-						push(list, name);
+					let ipv4 = true;
+					let ipv6 = false;
+					try {
+						const obj = json(readfile(path) || '{}');
+						if (obj) {
+							ipv4 = !!obj.ipv4;
+							ipv6 = !!obj.ipv6;
+						}
+					} catch (e) {}
+					map[name] = { name, ipv4, ipv6 };
+				}
+			}
+			// Fallback for legacy OpenWrt ddns-scripts without JSON service defs
+			if (length(keys(map)) == 0) {
+				for (let pair in [['/etc/ddns/services', 'ipv4'], ['/etc/ddns/services_ipv6', 'ipv6']]) {
+					const txt = readfile(pair[0]) || '';
+					for (let line in split(txt, '\n')) {
+						const m = match(line, /^"([^"]+)"/);
+						if (!m) continue;
+						const name = m[1];
+						if (!map[name]) map[name] = { name, ipv4: false, ipv6: false };
+						map[name][pair[1]] = true;
 					}
 				}
 			}
-			sort(list);
-			return { providers: list };
+			const list = sort(keys(map));
+			const details = [];
+			for (let name in list) {
+				push(details, map[name]);
+			}
+			return { providers: list, details };
 		}
 	}
 };

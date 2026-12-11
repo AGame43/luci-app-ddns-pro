@@ -21,7 +21,7 @@ const callSaveService = rpc.declare({
 	object: 'luci.ddns_pro',
 	method: 'save_service',
 	params: [
-		'section', 'is_new', 'service_name', 'use_ipv6',
+		'section', 'is_new', 'service_name', 'update_url', 'update_script', 'use_ipv6',
 		'lookup_host', 'domain', 'username', 'password',
 		'interface', 'ip_source', 'ip_network', 'ip_interface', 'ip_url', 'ip_script',
 		'dns_server', 'use_https',
@@ -40,7 +40,7 @@ const callDeleteService = rpc.declare({
 const callGetLog = rpc.declare({
 	object: 'luci.ddns_pro',
 	method: 'get_log',
-	params: ['section', 'lines'],
+	params: ['section', 'lines', 'mask'],
 	expect: {}
 });
 
@@ -74,7 +74,7 @@ const callReloadDdns = rpc.declare({
 const callListProviders = rpc.declare({
 	object: 'luci.ddns_pro',
 	method: 'list_providers',
-	expect: { providers: [] }
+	expect: {}
 });
 
 const callListInterfaces = rpc.declare({
@@ -114,6 +114,36 @@ const PROVIDER_META = {
 		userLabel: '用户名 (可留空或填域名)',
 		passLabel: 'DuckDNS Token',
 		domainHint: '例如 myhome.duckdns.org'
+	},
+	'oray.com': {
+		label: '花生壳 (Oray)',
+		userLabel: '花生壳账号',
+		passLabel: '花生壳密码',
+		domainHint: '例如 myhome.oicp.net'
+	},
+	'3322.org': {
+		label: '公云 3322 (PubYun)',
+		userLabel: '3322 用户名',
+		passLabel: '3322 密码',
+		domainHint: '例如 myhome.f3322.net'
+	},
+	'dynv6.com': {
+		label: 'Dynv6',
+		userLabel: '用户名 (可留空)',
+		passLabel: 'Dynv6 Token',
+		domainHint: '例如 myhome.dynv6.net'
+	},
+	'namecheap.com': {
+		label: 'Namecheap',
+		userLabel: '主域名 (如 example.com)',
+		passLabel: 'Dynamic DNS Password',
+		domainHint: '例如 home.example.com'
+	},
+	'he.net': {
+		label: 'Hurricane Electric (HE.net)',
+		userLabel: '域名 (与主机名一致)',
+		passLabel: 'DDNS Key',
+		domainHint: '例如 home.example.com'
 	}
 };
 
@@ -266,11 +296,15 @@ return view.extend({
 		]);
 	},
 
-	render([initialData, providers, ifaces]) {
+	render([initialData, provResp, ifaces]) {
 		injectStyles();
 		const selfView = this;
 		let state = initialData || { services: [] };
-		const providerList = Array.isArray(providers) && providers.length ? providers : ['aliyun.com', 'cloudflare.com-v4', 'dnspod.cn', 'duckdns.org'];
+		const provDetails = (provResp && Array.isArray(provResp.details) && provResp.details.length)
+			? provResp.details
+			: ((provResp && Array.isArray(provResp.providers) && provResp.providers.length)
+				? provResp.providers.map(n => ({ name: n, ipv4: true, ipv6: true }))
+				: ['aliyun.com', 'cloudflare.com-v4', 'dnspod.cn', 'duckdns.org'].map(n => ({ name: n, ipv4: true, ipv6: true })));
 		let ifaceData = ifaces || { networks: [], devices: [] };
 
 		const root = E('div', { class: 'ddns-pro-wrap' });
@@ -287,9 +321,10 @@ return view.extend({
 			});
 		};
 
-		const openLogModal = (secName) => {
+		const openLogModal = (secName, masked) => {
+			let isMasked = (masked !== false);
 			const loadLogs = () => {
-				return callGetLog(secName, 120).then(res => {
+				return callGetLog(secName, 200, isMasked).then(res => {
 					const lines = (res && res.lines) || [];
 					const logNodes = lines.length
 						? lines.map(line => {
@@ -301,13 +336,33 @@ return view.extend({
 						})
 						: [E('div', { style: 'opacity:0.7' }, '暂无日志记录。')];
 
-					ui.showModal('运行日志（已自动脱敏）— ' + secName, [
-						E('div', { class: 'ddns-pro-logbox', id: 'ddns_pro_logbox' }, logNodes),
-						E('div', { class: 'right', style: 'margin-top:12px;display:flex;justify-content:flex-end;gap:8px;' }, [
-							E('button', { class: 'btn cbi-button cbi-button-action', click: loadLogs }, '刷新日志'),
-							E('button', { class: 'btn cbi-button', click: ui.hideModal }, '关闭')
+					const bodyNodes = [];
+					if (!isMasked) {
+						bodyNodes.push(E('div', {
+							style: 'margin-bottom:10px;padding:8px 12px;border-radius:8px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.12);color:#dc2626;font-size:12.5px;font-weight:600;'
+						}, '当前为完整原始日志，包含 AccessKey / Token / 签名等敏感凭据，截图或外发前请切换为脱敏日志。'));
+					}
+					bodyNodes.push(E('div', { class: 'ddns-pro-logbox', id: 'ddns_pro_logbox' }, logNodes));
+					bodyNodes.push(E('div', { class: 'right', style: 'margin-top:12px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;' }, [
+						E('div', { style: 'display:flex;gap:8px;' }, [
+							E('button', {
+								type: 'button',
+								class: 'btn cbi-button ' + (isMasked ? 'cbi-button-reset' : 'cbi-button-positive'),
+								click: () => { isMasked = !isMasked; loadLogs(); }
+							}, isMasked ? '切换为完整日志' : '切换为脱敏日志'),
+							E('button', {
+								type: 'button',
+								class: 'btn cbi-button',
+								click: (ev) => copyText(lines.join('\n'), ev.currentTarget)
+							}, '复制日志')
+						]),
+						E('div', { style: 'display:flex;gap:8px;' }, [
+							E('button', { type: 'button', class: 'btn cbi-button cbi-button-action', click: loadLogs }, '刷新日志'),
+							E('button', { type: 'button', class: 'btn cbi-button', click: ui.hideModal }, '关闭')
 						])
-					]);
+					]));
+
+					ui.showModal((isMasked ? '脱敏日志' : '完整日志（未脱敏）') + ' — ' + secName, bodyNodes);
 					const box = document.getElementById('ddns_pro_logbox');
 					if (box) box.scrollTop = box.scrollHeight;
 				});
@@ -318,7 +373,7 @@ return view.extend({
 
 		const showEditorForm = (existingSec, cur, focusTab) => {
 			const isNew = !existingSec;
-			const initProv = cur.service_name || 'aliyun.com';
+			const initProv = (cur.service_name !== undefined) ? cur.service_name : 'aliyun.com';
 			const initSrc = cur.ip_source || 'network';
 
 			// Section 1: Basic & Auth
@@ -329,9 +384,32 @@ return view.extend({
 				disabled: isNew ? null : 'disabled'
 			});
 
-			const provSelect = E('select', {}, providerList.map(p =>
-				E('option', { value: p, selected: p === initProv ? 'selected' : null }, providerLabel(p) + ' [' + p + ']')
-			));
+			const provOpts = provDetails.map(p => {
+				const cap = (p.ipv4 && p.ipv6) ? 'v4/v6' : (p.ipv6 ? '仅v6' : '仅v4');
+				const label = PROVIDER_META[p.name]
+					? (PROVIDER_META[p.name].label + ' [' + p.name + ' · ' + cap + ']')
+					: (p.name + ' [' + cap + ']');
+				return E('option', { value: p.name, selected: p.name === initProv ? 'selected' : null }, label);
+			});
+			if (initProv && !provDetails.some(p => p.name === initProv)) {
+				provOpts.unshift(E('option', { value: initProv, selected: 'selected' }, initProv + ' [当前配置]'));
+			}
+			provOpts.push(E('option', { value: '', selected: initProv === '' ? 'selected' : null }, '-- 自定义更新 (URL / 脚本) --'));
+			const provSelect = E('select', {}, provOpts);
+			const provHintEl = E('div', { class: 'ddns-pro-hint' }, '已自动读取路由器全部 ' + provDetails.length + ' 个已安装服务商（安装 ddns-scripts-* 插件后自动识别）');
+
+			const customUrlInput = E('input', {
+				type: 'text',
+				value: cur.update_url || '',
+				placeholder: '例如 https://api.example.com/update?host=[DOMAIN]&ip=[IP]'
+			});
+			const customScriptInput = E('input', {
+				type: 'text',
+				value: cur.update_script || '',
+				placeholder: '例如 /usr/lib/ddns/update_custom.sh（与更新 URL 二选一）'
+			});
+			const customUrlField = E('div', { class: 'ddns-pro-field' }, [ E('label', {}, '自定义更新 URL (update_url)'), customUrlInput ]);
+			const customScriptField = E('div', { class: 'ddns-pro-field' }, [ E('label', {}, '自定义更新脚本 (update_script)'), customScriptInput ]);
 
 			const domainInput = E('input', {
 				type: 'text',
@@ -369,10 +447,13 @@ return view.extend({
 			const domainHintEl = E('div', { class: 'ddns-pro-hint' });
 
 			const syncProviderLabels = () => {
+				const isCustom = provSelect.value === '';
+				customUrlField.style.display = isCustom ? '' : 'none';
+				customScriptField.style.display = isCustom ? '' : 'none';
 				const meta = PROVIDER_META[provSelect.value] || {
 					userLabel: '用户名 / API ID',
 					passLabel: '密码 / API Token',
-					domainHint: '填写需要动态解析的完整域名'
+					domainHint: isCustom ? '自定义模式下可用 [DOMAIN]、[USERNAME]、[PASSWORD]、[IP] 占位符' : '填写需要动态解析的完整域名'
 				};
 				userLabelEl.textContent = meta.userLabel;
 				passLabelEl.textContent = meta.passLabel;
@@ -534,6 +615,8 @@ return view.extend({
 						sec,
 						isNew,
 						prov,
+						customUrlInput.value.trim(),
+						customScriptInput.value.trim(),
 						ipVerSelect.value === '1',
 						dom.replace('@', '.'),
 						normalizeDomainForProvider(prov, dom),
@@ -628,7 +711,9 @@ return view.extend({
 						E('div', { class: 'ddns-pro-sec-title' }, '① 基本信息与服务商鉴权'),
 						E('div', { class: 'ddns-pro-form-grid' }, [
 							E('div', { class: 'ddns-pro-field' }, [ E('label', {}, '规则标识'), nameInput ]),
-							E('div', { class: 'ddns-pro-field' }, [ E('label', {}, 'DNS 服务商'), provSelect ]),
+							E('div', { class: 'ddns-pro-field' }, [ E('label', {}, 'DNS 服务商'), provSelect, provHintEl ]),
+							customUrlField,
+							customScriptField,
 							E('div', { class: 'ddns-pro-field' }, [ E('label', {}, '域名 (完整子域名)'), domainInput, domainHintEl ]),
 							E('div', { class: 'ddns-pro-field' }, [ E('label', {}, '记录类型'), ipVerSelect ]),
 							E('div', { class: 'ddns-pro-field' }, [ userLabelEl, userInput ]),
@@ -690,7 +775,7 @@ return view.extend({
 				E('div', {}, [
 					E('h2', { class: 'ddns-pro-title' }, [
 						'动态 DNS Pro',
-						E('span', { class: 'ddns-pill-blue ddns-pro-pill' }, 'v1.1')
+						E('span', { class: 'ddns-pill-blue ddns-pro-pill' }, 'v1.2')
 					]),
 					E('p', { class: 'ddns-pro-sub' }, '实时比对本机公网 IP 与真实解析结果，支持自定义本机 IP 来源、自动更新周期与一键加密优化。')
 				]),
@@ -839,7 +924,8 @@ return view.extend({
 							E('button', { type: 'button', class: 'btn cbi-button', click: () => openEditModal(s.name, null) }, '编辑配置'),
 							E('button', { type: 'button', class: 'btn cbi-button', click: () => openEditModal(s.name, 'ip') }, '本机 IP 来源'),
 							E('button', { type: 'button', class: 'btn cbi-button', click: () => openEditModal(s.name, 'time') }, '自动更新时间'),
-							E('button', { type: 'button', class: 'btn cbi-button', click: () => openLogModal(s.name) }, '查看脱敏日志'),
+							E('button', { type: 'button', class: 'btn cbi-button', click: () => openLogModal(s.name, true) }, '脱敏日志'),
+							E('button', { type: 'button', class: 'btn cbi-button', click: () => openLogModal(s.name, false) }, '完整日志'),
 							E('button', {
 								type: 'button',
 								class: 'btn cbi-button ' + (s.enabled ? 'cbi-button-reset' : 'cbi-button-action'),

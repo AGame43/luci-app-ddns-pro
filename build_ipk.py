@@ -9,7 +9,7 @@ ROOT_DIR = os.path.join(BASE_DIR, "root")
 DIST_DIR = os.path.join(BASE_DIR, "dist")
 
 PKG_NAME = "luci-app-ddns-pro"
-PKG_VER = "1.1.1-r1"
+PKG_VER = "1.2.0-r1"
 PKG_ARCH = "all"
 IPK_NAME = f"{PKG_NAME}_{PKG_VER}_{PKG_ARCH}.ipk"
 
