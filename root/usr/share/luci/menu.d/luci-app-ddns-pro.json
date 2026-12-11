@@ -1,0 +1,14 @@
+{
+	"admin/services/ddns-pro": {
+		"title": "动态 DNS Pro",
+		"order": 58,
+		"action": {
+			"type": "view",
+			"path": "ddns_pro/index"
+		},
+		"depends": {
+			"acl": [ "luci-app-ddns-pro" ],
+			"uci": { "ddns": true }
+		}
+	}
+}

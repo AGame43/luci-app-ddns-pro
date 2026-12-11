@@ -1,0 +1,18 @@
+{
+	"luci-app-ddns-pro": {
+		"description": "Grant access for luci-app-ddns-pro",
+		"read": {
+			"ubus": {
+				"luci.ddns_pro": [ "get_overview", "get_service_config", "get_log", "list_providers", "list_interfaces", "test_ip_source" ],
+				"network.interface": [ "dump" ]
+			},
+			"uci": [ "ddns" ]
+		},
+		"write": {
+			"ubus": {
+				"luci.ddns_pro": [ "save_service", "delete_service", "run_now", "toggle_service", "optimize_config", "reload_ddns" ]
+			},
+			"uci": [ "ddns" ]
+		}
+	}
+}
