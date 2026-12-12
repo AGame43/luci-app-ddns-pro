@@ -728,6 +728,255 @@ const methods = {
 			}
 			return { providers: list, details };
 		}
+	},
+
+	export_rules: {
+		args: { include_secrets: true },
+		call: function(req) {
+			const with_secrets = (req.args.include_secrets !== false);
+			const u = cursor();
+			u.load('ddns');
+			const rules = [];
+			u.foreach('ddns', 'service', function(s) {
+				push(rules, {
+					section: s['.name'],
+					enabled: s.enabled == '1',
+					service_name: s.service_name || '',
+					update_url: s.update_url || '',
+					update_script: s.update_script || '',
+					use_ipv6: s.use_ipv6 == '1',
+					lookup_host: s.lookup_host || '',
+					domain: s.domain || '',
+					username: s.username || '',
+					password: with_secrets ? (s.password || '') : '',
+					interface: s.interface || 'wan',
+					ip_source: s.ip_source || 'network',
+					ip_network: s.ip_network || '',
+					ip_interface: s.ip_interface || '',
+					ip_url: s.ip_url || '',
+					ip_script: s.ip_script || '',
+					dns_server: s.dns_server || '',
+					use_https: s.use_https == '1',
+					cacert: s.cacert || '',
+					check_interval: s.check_interval || '5',
+					check_unit: s.check_unit || 'minutes',
+					force_interval: s.force_interval || '24',
+					force_unit: s.force_unit || 'hours',
+					retry_interval: s.retry_interval || '60',
+					retry_unit: s.retry_unit || 'seconds',
+				});
+			});
+			u.unload('ddns');
+			return {
+				ok: true,
+				format: 'luci-app-ddns-pro-backup',
+				version: 1,
+				include_secrets: with_secrets,
+				exported_at: format_epoch(time()),
+				rules,
+			};
+		}
+	},
+
+	import_rules: {
+		args: { data: 'string', mode: 'merge' },
+		call: function(req) {
+			const raw = req.args.data;
+			const mode = (req.args.mode == 'replace') ? 'replace' : 'merge';
+			if (type(raw) != 'string' || length(trim(raw)) == 0) {
+				return { ok: false, error: '导入内容为空' };
+			}
+
+			let parsed = null;
+			try {
+				parsed = json(raw);
+			} catch (e) {
+				return { ok: false, error: 'JSON 格式解析失败，请检查文件内容' };
+			}
+			const list = (type(parsed) == 'array') ? parsed : (parsed && type(parsed.rules) == 'array' ? parsed.rules : null);
+			if (!list || length(list) == 0) {
+				return { ok: false, error: '未在备份中找到有效的 rules 数组' };
+			}
+			if (length(list) > 100) {
+				return { ok: false, error: '单次最多导入 100 条规则' };
+			}
+
+			const str = (v) => (type(v) == 'string' ? trim(v) : (v != null ? trim(`${v}`) : ''));
+			const validated = [];
+			const seen = {};
+
+			for (let i = 0; i < length(list); i++) {
+				const r = list[i];
+				if (type(r) != 'object') {
+					return { ok: false, error: `第 ${i + 1} 条规则不是有效对象` };
+				}
+				const sec = str(r.section || r.name);
+				if (!valid_section(sec)) {
+					return { ok: false, error: `第 ${i + 1} 条规则标识不合法（仅允许字母/数字/下划线）` };
+				}
+				if (seen[sec]) {
+					return { ok: false, error: `备份中存在重复的规则标识: ${sec}` };
+				}
+				seen[sec] = true;
+
+				const lookup_host = str(r.lookup_host);
+				if (!lookup_host || match(lookup_host, VALID_HOST) == null) {
+					return { ok: false, error: `规则 ${sec} 的域名 (lookup_host) 格式不合法` };
+				}
+
+				const service_name = str(r.service_name);
+				const update_url = str(r.update_url);
+				const update_script = str(r.update_script);
+				if (!service_name && !update_url && !update_script) {
+					return { ok: false, error: `规则 ${sec} 缺少 service_name 或自定义更新地址/脚本` };
+				}
+				if (update_url && match(update_url, /^https?:\/\/[^'" \t\r\n;`|&$<>]+$/) == null) {
+					return { ok: false, error: `规则 ${sec} 的 update_url 格式不合法` };
+				}
+				if (update_script && match(update_script, /^\/[A-Za-z0-9_.\/-]+$/) == null) {
+					return { ok: false, error: `规则 ${sec} 的 update_script 路径不合法` };
+				}
+
+				const ip_source = match(str(r.ip_source) || 'network', VALID_SOURCE) ? (str(r.ip_source) || 'network') : 'network';
+				const ip_network = str(r.ip_network);
+				const ip_interface = str(r.ip_interface);
+				const ip_url = str(r.ip_url);
+				const ip_script = str(r.ip_script);
+				if (ip_source == 'web' && (!ip_url || match(ip_url, /^https?:\/\/[^'" \t\r\n;`|&$<>]+$/) == null)) {
+					return { ok: false, error: `规则 ${sec} 的公网查询 URL (ip_url) 格式不合法` };
+				}
+				if (ip_source == 'script' && (!ip_script || match(ip_script, /^\/[A-Za-z0-9_.\/-]+$/) == null)) {
+					return { ok: false, error: `规则 ${sec} 的脚本路径 (ip_script) 不合法` };
+				}
+
+				const evt_iface = (str(r.interface) && match(str(r.interface), VALID_IFACE)) ? str(r.interface) : 'wan';
+				const dns_server = str(r.dns_server);
+				if (dns_server && match(dns_server, VALID_DNS) == null) {
+					return { ok: false, error: `规则 ${sec} 的校验 DNS 格式不合法` };
+				}
+
+				const check_val = int(r.check_interval || 5);
+				const force_val = int(r.force_interval != null ? r.force_interval : 24);
+				const retry_val = int(r.retry_interval || 60);
+				if (check_val < 1 || force_val < 0 || retry_val < 1) {
+					return { ok: false, error: `规则 ${sec} 的自动更新周期数值不合法` };
+				}
+
+				push(validated, {
+					section: sec,
+					enabled: (r.enabled !== false && r.enabled !== '0' && r.enabled !== 0),
+					service_name,
+					update_url,
+					update_script,
+					use_ipv6: (r.use_ipv6 === true || r.use_ipv6 === '1' || r.use_ipv6 === 1),
+					lookup_host,
+					domain: str(r.domain) || lookup_host,
+					username: str(r.username),
+					password: (type(r.password) == 'string') ? r.password : '',
+					interface: evt_iface,
+					ip_source,
+					ip_network: (ip_network && match(ip_network, VALID_IFACE)) ? ip_network : evt_iface,
+					ip_interface: (ip_interface && match(ip_interface, VALID_IFACE)) ? ip_interface : 'pppoe-wan',
+					ip_url,
+					ip_script,
+					dns_server,
+					use_https: (r.use_https === true || r.use_https === '1' || r.use_https === 1),
+					cacert: str(r.cacert),
+					check_interval: `${check_val}`,
+					check_unit: match(str(r.check_unit), VALID_UNIT) ? str(r.check_unit) : 'minutes',
+					force_interval: `${force_val}`,
+					force_unit: match(str(r.force_unit), VALID_UNIT) ? str(r.force_unit) : 'hours',
+					retry_interval: `${retry_val}`,
+					retry_unit: match(str(r.retry_unit), VALID_UNIT) ? str(r.retry_unit) : 'seconds',
+				});
+			}
+
+			system('cp -a /etc/config/ddns /etc/config/ddns.bak.import');
+
+			const u = cursor();
+			u.load('ddns');
+			const existing_secs = {};
+			u.foreach('ddns', 'service', function(s) {
+				existing_secs[s['.name']] = s;
+			});
+
+			if (mode == 'replace') {
+				for (let old_sec in keys(existing_secs)) {
+					u.delete('ddns', old_sec);
+				}
+			}
+
+			for (let r in validated) {
+				const sec = r.section;
+				const prev = existing_secs[sec];
+				if (!prev || mode == 'replace') {
+					u.set('ddns', sec, 'service');
+				}
+				u.set('ddns', sec, 'enabled', r.enabled ? '1' : '0');
+				if (r.service_name) {
+					u.set('ddns', sec, 'service_name', r.service_name);
+					u.delete('ddns', sec, 'update_url');
+					u.delete('ddns', sec, 'update_script');
+				} else {
+					u.delete('ddns', sec, 'service_name');
+					if (r.update_url) u.set('ddns', sec, 'update_url', r.update_url);
+					else u.delete('ddns', sec, 'update_url');
+					if (r.update_script) u.set('ddns', sec, 'update_script', r.update_script);
+					else u.delete('ddns', sec, 'update_script');
+				}
+				u.set('ddns', sec, 'use_ipv6', r.use_ipv6 ? '1' : '0');
+				u.set('ddns', sec, 'lookup_host', r.lookup_host);
+				u.set('ddns', sec, 'domain', r.domain);
+				u.set('ddns', sec, 'username', r.username);
+				// In merge mode, keep existing password if backup was exported without secrets
+				const final_pass = (r.password != '' || mode == 'replace' || !prev) ? r.password : (prev.password || '');
+				u.set('ddns', sec, 'password', final_pass);
+				u.set('ddns', sec, 'interface', r.interface);
+				u.set('ddns', sec, 'ip_source', r.ip_source);
+				u.set('ddns', sec, 'use_syslog', '2');
+
+				u.delete('ddns', sec, 'ip_network');
+				u.delete('ddns', sec, 'ip_interface');
+				u.delete('ddns', sec, 'ip_url');
+				u.delete('ddns', sec, 'ip_script');
+				if (r.ip_source == 'network') u.set('ddns', sec, 'ip_network', r.ip_network);
+				else if (r.ip_source == 'interface') u.set('ddns', sec, 'ip_interface', r.ip_interface);
+				else if (r.ip_source == 'web') u.set('ddns', sec, 'ip_url', r.ip_url);
+				else if (r.ip_source == 'script') u.set('ddns', sec, 'ip_script', r.ip_script);
+
+				u.set('ddns', sec, 'check_interval', r.check_interval);
+				u.set('ddns', sec, 'check_unit', r.check_unit);
+				u.set('ddns', sec, 'force_interval', r.force_interval);
+				u.set('ddns', sec, 'force_unit', r.force_unit);
+				u.set('ddns', sec, 'retry_interval', r.retry_interval);
+				u.set('ddns', sec, 'retry_unit', r.retry_unit);
+
+				if (r.dns_server) u.set('ddns', sec, 'dns_server', r.dns_server);
+				else u.delete('ddns', sec, 'dns_server');
+
+				if (r.use_https) {
+					u.set('ddns', sec, 'use_https', '1');
+					if (r.cacert && match(r.cacert, /^\/[A-Za-z0-9_.\/-]+$/)) {
+						u.set('ddns', sec, 'cacert', r.cacert);
+					} else if (stat('/etc/ssl/certs')?.type == 'directory') {
+						u.set('ddns', sec, 'cacert', '/etc/ssl/certs');
+					}
+				} else {
+					u.set('ddns', sec, 'use_https', '0');
+				}
+			}
+
+			u.commit('ddns');
+			u.unload('ddns');
+
+			system('(/etc/init.d/ddns restart >/dev/null 2>&1 &)');
+			return {
+				ok: true,
+				mode,
+				imported: length(validated),
+				backup: '/etc/config/ddns.bak.import',
+			};
+		}
 	}
 };
 

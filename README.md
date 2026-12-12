@@ -26,6 +26,8 @@
   自动读取路由器 `/usr/share/ddns/default/*.json` 与 `/usr/share/ddns/custom/*.json`（旧版 OpenWrt 自动兼容 `/etc/ddns/services*`），标注每个服务商的 `v4/v6` 支持能力；新安装任意 `ddns-scripts-*` 服务商插件（如 Cloudflare、DNSPod、阿里云等）即自动出现，同时支持 **自定义更新 URL / 脚本**。
 - **双模式日志查看（脱敏日志 / 完整日志）**  
   规则卡片同时提供 **「脱敏日志」** 与 **「完整日志」** 两个独立入口，弹窗内支持一键切换与复制：脱敏模式自动对 `AccessKeyId`、`Signature`、`SignatureNonce`、`password`、`token`、`secret` 打码便于安全截图；完整模式展示原始日志并附带防泄露提醒，方便深度排错。
+- **规则一键导出 / 导入备份**  
+  顶部工具栏提供 **「导出规则」**（支持含完整密钥或脱敏模板导出为 JSON）与 **「导入规则」**（支持文件上传或直接粘贴 JSON、支持「合并导入 / 完全覆盖」两种模式，合并导入空密码不覆盖旧密钥，导入前自动全量校验并备份原配置至 `/etc/config/ddns.bak.import`）。
 - **极简轻量，无架构限制**  
   纯 LuCI JS View + `rpcd-mod-ucode` 后端，安装包仅约 **16 KB**，`Architecture: all`（通用于 x86_64 / aarch64 / arm / mips）。
 
@@ -45,7 +47,7 @@
 2. 上传到路由器 `/tmp` 目录并安装：
 
 ```sh
-opkg install /tmp/luci-app-ddns-pro_1.2.0-r1_all.ipk
+opkg install /tmp/luci-app-ddns-pro_1.3.0-r1_all.ipk
 ```
 
 3. **重新登录 LuCI**（或在浏览器按 `Ctrl + F5` 强刷缓存），进入 **服务 → 动态 DNS Pro** 即可使用。

@@ -90,6 +90,20 @@ const callTestIpSource = rpc.declare({
 	expect: {}
 });
 
+const callExportRules = rpc.declare({
+	object: 'luci.ddns_pro',
+	method: 'export_rules',
+	params: ['include_secrets'],
+	expect: {}
+});
+
+const callImportRules = rpc.declare({
+	object: 'luci.ddns_pro',
+	method: 'import_rules',
+	params: ['data', 'mode'],
+	expect: {}
+});
+
 const PROVIDER_META = {
 	'aliyun.com': {
 		label: '阿里云 DNS (AliDNS)',
@@ -239,7 +253,7 @@ function injectStyles() {
 .ddns-pro-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 14px; }
 .ddns-pro-field { display: flex; flex-direction: column; gap: 4px; }
 .ddns-pro-field label { font-size: 12px; font-weight: 600; opacity: 0.85; }
-.ddns-pro-field input, .ddns-pro-field select { width: 100%; box-sizing: border-box; padding: 6px 9px; border-radius: 6px; border: 1px solid rgba(128,128,128,0.35); background-color: var(--inputbg_color, #ffffff); color: var(--inputtext_color, #1f2937); font-size: 13px; }
+.ddns-pro-field input, .ddns-pro-field select, .ddns-pro-field textarea { width: 100%; box-sizing: border-box; padding: 6px 9px; border-radius: 6px; border: 1px solid rgba(128,128,128,0.35); background-color: var(--inputbg_color, #ffffff); color: var(--inputtext_color, #1f2937); font-size: 13px; }
 .ddns-pro-field select option { background-color: var(--model_background, #ffffff); color: var(--model_text_color, #1f2937); }
 .ddns-pro-inline { display: flex; gap: 6px; align-items: center; }
 .ddns-pro-inline input { flex: 1; min-width: 60px; }
@@ -258,7 +272,7 @@ function injectStyles() {
   .ddns-pill-amber { color: #fbbf24; }
   .ddns-pill-red { color: #f87171; }
   .ddns-pill-blue { color: #60a5fa; }
-  .ddns-pro-field input, .ddns-pro-field select { background-color: var(--inputbg_color, #2f2f2f); color: var(--inputtext_color, #f3f4f6); color-scheme: dark; }
+  .ddns-pro-field input, .ddns-pro-field select, .ddns-pro-field textarea { background-color: var(--inputbg_color, #2f2f2f); color: var(--inputtext_color, #f3f4f6); color-scheme: dark; }
   .ddns-pro-field select option { background-color: var(--model_background, #2c2c2e); color: var(--model_text_color, #f3f4f6); }
 }
 `;
@@ -757,6 +771,164 @@ return view.extend({
 			});
 		};
 
+		const openExportModal = () => {
+			const secCheck = E('input', {
+				type: 'checkbox',
+				checked: 'checked',
+				style: 'width:auto;margin-right:6px;'
+			});
+			const downloadBtn = E('button', {
+				type: 'button',
+				class: 'btn cbi-button cbi-button-apply',
+				click: () => {
+					const inc = secCheck.checked;
+					callExportRules(inc).then(res => {
+						if (!res || !res.ok) throw new Error((res && res.error) || '导出失败');
+						const payload = {
+							format: res.format,
+							version: res.version,
+							include_secrets: res.include_secrets,
+							exported_at: res.exported_at,
+							rules: res.rules || []
+						};
+						const jsonText = JSON.stringify(payload, null, 2);
+						const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+						const url = URL.createObjectURL(blob);
+						const ts = (res.exported_at || '').replace(/[^0-9]/g, '').slice(0, 14) || 'backup';
+						const a = document.createElement('a');
+						a.href = url;
+						a.download = 'ddns-pro-rules-' + ts + (inc ? '' : '-masked') + '.json';
+						document.body.appendChild(a);
+						a.click();
+						document.body.removeChild(a);
+						setTimeout(() => URL.revokeObjectURL(url), 1000);
+						ui.hideModal();
+						notify('已导出 ' + (payload.rules.length) + ' 条 DDNS 规则（' + (inc ? '含完整密钥' : '已脱敏') + '）。', 'info');
+					}).catch(err => {
+						notify('导出失败: ' + (err && err.message ? err.message : err), 'error');
+					});
+				}
+			}, '下载 JSON 备份');
+
+			ui.showModal('导出 DDNS 规则', [
+				E('div', { class: 'ddns-pro-sec-box' }, [
+					E('p', { style: 'margin:0 0 10px;font-size:13px;' }, '将当前路由器中全部 ' + (state.services ? state.services.length : 0) + ' 条 DDNS 规则导出为 JSON 文件，便于重刷固件或迁移设备时一键恢复。'),
+					E('label', { style: 'display:inline-flex;align-items:center;cursor:pointer;font-size:13px;font-weight:600;' }, [
+						secCheck, '包含 API 密钥 / 密码（勾选可完整还原；取消则清空密码导出模板）'
+					]),
+					E('div', { class: 'ddns-pro-hint', style: 'margin-top:6px;' }, '提示：含密钥的备份文件请妥善保存在本地，切勿上传至公开仓库。')
+				]),
+				E('div', { class: 'right', style: 'margin-top:12px;display:flex;justify-content:flex-end;gap:8px;' }, [
+					E('button', { type: 'button', class: 'btn cbi-button', click: ui.hideModal }, '取消'),
+					downloadBtn
+				])
+			]);
+		};
+
+		const openImportModal = () => {
+			const modeSelect = E('select', {}, [
+				E('option', { value: 'merge', selected: 'selected' }, '合并导入（推荐：更新同名规则，保留其他现有规则；空密码不覆盖旧密钥）'),
+				E('option', { value: 'replace' }, '完全覆盖（清空现有全部规则，严格按备份文件还原）')
+			]);
+			const previewEl = E('div', { class: 'ddns-pro-hint', style: 'margin-top:6px;' }, '请选择 JSON 备份文件，或在下方直接粘贴备份内容。');
+			const jsonArea = E('textarea', {
+				rows: '9',
+				style: 'font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;',
+				placeholder: '粘贴导出的 ddns-pro-rules-*.json 内容…'
+			});
+
+			const updatePreview = (text) => {
+				const t = (text || '').trim();
+				if (!t) {
+					previewEl.textContent = '请选择 JSON 备份文件，或在下方直接粘贴备份内容。';
+					previewEl.style.color = '';
+					return;
+				}
+				try {
+					const obj = JSON.parse(t);
+					const rules = Array.isArray(obj) ? obj : (obj && Array.isArray(obj.rules) ? obj.rules : null);
+					if (!rules || !rules.length) {
+						previewEl.textContent = '未检测到有效的 rules 列表。';
+						previewEl.style.color = '#dc2626';
+						return;
+					}
+					const names = rules.map(r => (r.section || r.name || '?') + '(' + (r.lookup_host || '-') + ')').join('、');
+					previewEl.textContent = '已识别 ' + rules.length + ' 条规则：' + names;
+					previewEl.style.color = '#059669';
+				} catch (e) {
+					previewEl.textContent = 'JSON 语法有误，请检查内容。';
+					previewEl.style.color = '#dc2626';
+				}
+			};
+			jsonArea.addEventListener('input', () => updatePreview(jsonArea.value));
+
+			const fileInput = E('input', {
+				type: 'file',
+				accept: '.json,application/json',
+				change: (ev) => {
+					const f = ev.target.files && ev.target.files[0];
+					if (!f) return;
+					const reader = new FileReader();
+					reader.onload = () => {
+						jsonArea.value = String(reader.result || '');
+						updatePreview(jsonArea.value);
+					};
+					reader.readAsText(f, 'utf-8');
+				}
+			});
+
+			const importBtn = E('button', {
+				type: 'button',
+				class: 'btn cbi-button cbi-button-apply',
+				click: () => {
+					const raw = jsonArea.value.trim();
+					if (!raw) {
+						notify('请先选择备份文件或粘贴 JSON 内容。', 'error');
+						return;
+					}
+					const mode = modeSelect.value;
+					if (mode === 'replace' && !confirm('确定使用「完全覆盖」模式？现有全部 DDNS 规则将被替换（自动备份至 /etc/config/ddns.bak.import）。')) {
+						return;
+					}
+					ui.showModal('正在导入并重载 DDNS…', [E('p', { class: 'spinning' }, '正在校验、自动备份原配置并导入规则…')]);
+					callImportRules(raw, mode).then(res => {
+						if (!res || !res.ok) throw new Error((res && res.error) || '导入失败');
+						return new Promise(r => setTimeout(() => r(res), 2000));
+					}).then(res => {
+						ui.hideModal();
+						notify('成功导入 ' + res.imported + ' 条规则并已生效！原配置已自动备份至 ' + (res.backup || '/etc/config/ddns.bak.import') + '。', 'info');
+						return refresh();
+					}).catch(err => {
+						ui.hideModal();
+						notify('导入失败: ' + (err && err.message ? err.message : err), 'error');
+					});
+				}
+			}, '确认导入并生效');
+
+			ui.showModal('导入 DDNS 规则', [
+				E('div', { class: 'ddns-pro-sec-box' }, [
+					E('div', { class: 'ddns-pro-field', style: 'margin-bottom:10px;' }, [
+						E('label', {}, '选择备份文件 (.json)'),
+						fileInput
+					]),
+					E('div', { class: 'ddns-pro-field', style: 'margin-bottom:10px;' }, [
+						E('label', {}, '导入模式'),
+						modeSelect
+					]),
+					E('div', { class: 'ddns-pro-field' }, [
+						E('label', {}, '备份 JSON 内容（自动填充或手动粘贴）'),
+						jsonArea,
+						previewEl
+					]),
+					E('div', { class: 'ddns-pro-hint', style: 'margin-top:8px;' }, '安全保障：执行前先校验全部规则格式，并自动备份原配置到 /etc/config/ddns.bak.import。')
+				]),
+				E('div', { class: 'right', style: 'margin-top:12px;display:flex;justify-content:flex-end;gap:8px;' }, [
+					E('button', { type: 'button', class: 'btn cbi-button', click: ui.hideModal }, '取消'),
+					importBtn
+				])
+			]);
+		};
+
 		const paint = () => {
 			const services = state.services || [];
 			const activeList = services.filter(s => s.enabled);
@@ -775,12 +947,14 @@ return view.extend({
 				E('div', {}, [
 					E('h2', { class: 'ddns-pro-title' }, [
 						'动态 DNS Pro',
-						E('span', { class: 'ddns-pill-blue ddns-pro-pill' }, 'v1.2')
+						E('span', { class: 'ddns-pill-blue ddns-pro-pill' }, 'v1.3')
 					]),
 					E('p', { class: 'ddns-pro-sub' }, '实时比对本机公网 IP 与真实解析结果，支持自定义本机 IP 来源、自动更新周期与一键加密优化。')
 				]),
 				E('div', { class: 'ddns-pro-actions' }, [
 					E('button', { type: 'button', class: 'btn cbi-button cbi-button-apply', click: () => openEditModal(null) }, '+ 新增规则'),
+					E('button', { type: 'button', class: 'btn cbi-button', click: openExportModal }, '导出规则'),
+					E('button', { type: 'button', class: 'btn cbi-button', click: openImportModal }, '导入规则'),
 					E('button', {
 						type: 'button',
 						class: 'btn cbi-button cbi-button-action',
